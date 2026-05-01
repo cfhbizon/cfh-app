@@ -1,0 +1,445 @@
+```html
+<!DOCTYPE html>
+<html lang="bn">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.tailwindcss.com https://www.gstatic.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: https://picsum.photos; connect-src 'self' https://*.firebaseio.com https://*.googleapis.com https://*.firebaseapp.com">
+    <title>CFH Foundation | ব্লাড ব্যাংক ও ভলান্টিয়ার প্ল্যাটফর্ম</title>
+    <link href="https://fonts.googleapis.com/css2?family=Hind+Siliguri:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        * { font-family: 'Hind Siliguri', sans-serif; }
+        .toast-message {
+            position: fixed;
+            bottom: 80px;
+            left: 50%;
+            transform: translateX(-50%);
+            padding: 12px 24px;
+            border-radius: 50px;
+            color: white;
+            z-index: 9999;
+            font-size: 14px;
+            font-weight: 500;
+            animation: toastFade 0.3s ease;
+            box-shadow: 0 4px 12px rgba(0,0,0,0.15);
+        }
+        @keyframes toastFade {
+            from { opacity: 0; transform: translateX(-50%) translateY(20px); }
+            to { opacity: 1; transform: translateX(-50%) translateY(0); }
+        }
+        .modal-overlay {
+            background: rgba(0,0,0,0.6);
+            backdrop-filter: blur(4px);
+        }
+        .btn-press:active {
+            transform: scale(0.96);
+        }
+        .loading-spinner {
+            border: 3px solid #f3f3f3;
+            border-top: 3px solid #ef4444;
+            border-radius: 50%;
+            width: 40px;
+            height: 40px;
+            animation: spin 1s linear infinite;
+        }
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+        input, select, textarea {
+            transition: all 0.2s ease;
+        }
+        input:focus, select:focus, textarea:focus {
+            outline: none;
+            ring: 2px solid #ef4444;
+            border-color: #ef4444;
+        }
+    </style>
+</head>
+<body class="bg-gray-100">
+    <div id="appRoot" class="max-w-md mx-auto bg-white min-h-screen shadow-2xl relative"></div>
+
+    <script type="module">
+        const firebaseConfig = {
+  apiKey: "AIzaSyAxNOLbe8q0Xe9vrAkhKf1k4_I8DuG3Xgs",
+  authDomain: "come-for-humanity.firebaseapp.com",
+  projectId: "come-for-humanity",
+  storageBucket: "come-for-humanity.firebasestorage.app",
+  messagingSenderId: "324671709323",
+  appId: "1:324671709323:web:ad9706ea6200f627c0748e"
+};
+
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js";
+        import { getFirestore, collection, addDoc, getDocs, query, orderBy, deleteDoc, doc } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
+        import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-auth.js";
+
+        const app = initializeApp(firebaseConfig);
+        const db = getFirestore(app);
+        const auth = getAuth(app);
+
+        let currentUser = null;
+        let donorsList = [];
+        let volunteersList = [];
+
+        const sanitizeText = (str) => {
+            if (!str) return '';
+            const div = document.createElement('div');
+            div.textContent = str;
+            return div.innerHTML;
+        };
+
+        const validatePhone = (phone) => {
+            const phoneRegex = /^01[3-9]\d{8}$/;
+            return phoneRegex.test(phone);
+        };
+
+        const showToast = (message, type = 'success') => {
+            const toast = document.createElement('div');
+            toast.className = `toast-message ${type === 'error' ? 'bg-red-600' : 'bg-green-600'}`;
+            toast.textContent = message;
+            document.body.appendChild(toast);
+            setTimeout(() => toast.remove(), 3000);
+        };
+
+        const closeModal = () => {
+            const modal = document.getElementById('globalModal');
+            if (modal) modal.remove();
+        };
+
+        const showModal = (content) => {
+            const existingModal = document.getElementById('globalModal');
+            if (existingModal) existingModal.remove();
+            const modalDiv = document.createElement('div');
+            modalDiv.id = 'globalModal';
+            modalDiv.innerHTML = content;
+            document.body.appendChild(modalDiv);
+        };
+
+        const loadData = async () => {
+            try {
+                const donorsSnapshot = await getDocs(query(collection(db, "donors"), orderBy("createdAt", "desc")));
+                donorsList = donorsSnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+                
+                const volunteersSnapshot = await getDocs(query(collection(db, "volunteers"), orderBy("createdAt", "desc")));
+                volunteersList = volunteersSnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+            } catch (error) {
+                console.error("Data load error:", error);
+                showToast("ডাটা লোড করতে সমস্যা হয়েছে", "error");
+            }
+        };
+
+        window.submitDonor = async () => {
+            const name = document.getElementById('donorName')?.value.trim();
+            const bloodGroup = document.getElementById('donorBlood')?.value;
+            const location = document.getElementById('donorLocation')?.value.trim();
+            const phone = document.getElementById('donorPhone')?.value.trim();
+            const age = parseInt(document.getElementById('donorAge')?.value);
+
+            if (!name || name.length < 2) {
+                showToast("সঠিক নাম দিন", "error");
+                return;
+            }
+            if (!validatePhone(phone)) {
+                showToast("সঠিক মোবাইল নাম্বার দিন (01XXXXXXXXX)", "error");
+                return;
+            }
+            if (!location) {
+                showToast("ঠিকানা দিন", "error");
+                return;
+            }
+            if (age && (age < 18 || age > 65)) {
+                showToast("বয়স ১৮-৬৫ এর মধ্যে হতে হবে", "error");
+                return;
+            }
+
+            try {
+                await addDoc(collection(db, "donors"), {
+                    name: sanitizeText(name),
+                    bloodGroup: bloodGroup,
+                    location: sanitizeText(location),
+                    phone: phone,
+                    age: age || null,
+                    createdAt: new Date().toISOString()
+                });
+                showToast("রক্তদাতা নিবন্ধন সফল হয়েছে!");
+                closeModal();
+                await loadData();
+                renderApp();
+            } catch (error) {
+                console.error("Donor submit error:", error);
+                showToast("নিবন্ধনে সমস্যা হয়েছে", "error");
+            }
+        };
+
+        window.submitVolunteer = async () => {
+            const name = document.getElementById('volName')?.value.trim();
+            const area = document.getElementById('volArea')?.value.trim();
+            const phone = document.getElementById('volPhone')?.value.trim();
+            const skills = document.getElementById('volSkills')?.value.trim();
+
+            if (!name || name.length < 2) {
+                showToast("সঠিক নাম দিন", "error");
+                return;
+            }
+            if (!area) {
+                showToast("এলাকা দিন", "error");
+                return;
+            }
+
+            try {
+                await addDoc(collection(db, "volunteers"), {
+                    name: sanitizeText(name),
+                    area: sanitizeText(area),
+                    phone: phone || "",
+                    skills: sanitizeText(skills) || "",
+                    status: "active",
+                    createdAt: new Date().toISOString()
+                });
+                showToast("ভলান্টিয়ার নিবন্ধন সফল হয়েছে!");
+                closeModal();
+                await loadData();
+                renderApp();
+            } catch (error) {
+                console.error("Volunteer submit error:", error);
+                showToast("নিবন্ধনে সমস্যা হয়েছে", "error");
+            }
+        };
+
+        window.searchDonors = () => {
+            const searchTerm = document.getElementById('searchInput')?.value.toLowerCase().trim();
+            const resultsContainer = document.getElementById('searchResults');
+            
+            if (!searchTerm) {
+                if (resultsContainer) resultsContainer.innerHTML = '<p class="text-center text-gray-400 py-4">এলাকা বা ব্লাড গ্রুপ লিখুন</p>';
+                return;
+            }
+
+            const filtered = donorsList.filter(donor => 
+                donor.name?.toLowerCase().includes(searchTerm) ||
+                donor.bloodGroup?.toLowerCase().includes(searchTerm) ||
+                donor.location?.toLowerCase().includes(searchTerm)
+            );
+
+            if (filtered.length === 0) {
+                resultsContainer.innerHTML = '<p class="text-center text-gray-500 py-4">কোন রক্তদাতা পাওয়া যায়নি</p>';
+            } else {
+                resultsContainer.innerHTML = filtered.map(donor => `
+                    <div class="bg-red-50 p-3 rounded-xl flex justify-between items-center mb-2">
+                        <div>
+                            <p class="font-bold text-gray-800">${sanitizeText(donor.name)}</p>
+                            <p class="text-sm"><span class="text-red-600 font-bold">${donor.bloodGroup}</span> | ${sanitizeText(donor.location)}</p>
+                            <p class="text-xs text-gray-500">${donor.age ? donor.age + ' বছর' : ''}</p>
+                        </div>
+                        <button onclick="window.callNumber('${donor.phone}')" class="bg-green-600 text-white px-4 py-2 rounded-lg text-sm btn-press">📞 কল করুন</button>
+                    </div>
+                `).join('');
+            }
+        };
+
+        window.callNumber = (phone) => {
+            if (phone && validatePhone(phone)) {
+                window.location.href = `tel:${phone}`;
+            } else {
+                showToast("ভালো ফোন নাম্বার নয়", "error");
+            }
+        };
+
+        window.showDonorForm = () => {
+            showModal(`
+                <div class="fixed inset-0 modal-overlay flex items-center justify-center z-50 p-4" onclick="if(event.target===this) window.closeModal()">
+                    <div class="bg-white rounded-2xl max-w-md w-full p-5 max-h-[90vh] overflow-y-auto">
+                        <h2 class="text-2xl font-bold text-red-600 mb-4">🩸 রক্তদাতা নিবন্ধন</h2>
+                        <input type="text" id="donorName" placeholder="পূর্ণ নাম *" class="w-full border rounded-xl p-3 mb-2">
+                        <select id="donorBlood" class="w-full border rounded-xl p-3 mb-2">
+                            <option>A+</option><option>A-</option><option>B+</option><option>B-</option>
+                            <option>O+</option><option>O-</option><option>AB+</option><option>AB-</option>
+                        </select>
+                        <input type="text" id="donorLocation" placeholder="ঠিকানা *" class="w-full border rounded-xl p-3 mb-2">
+                        <input type="tel" id="donorPhone" placeholder="মোবাইল নাম্বার (01XXXXXXXXX) *" class="w-full border rounded-xl p-3 mb-2">
+                        <input type="number" id="donorAge" placeholder="বয়স (ঐচ্ছিক)" class="w-full border rounded-xl p-3 mb-3">
+                        <button onclick="window.submitDonor()" class="w-full bg-red-600 text-white py-3 rounded-xl font-bold btn-press">নিবন্ধন করুন</button>
+                        <button onclick="window.closeModal()" class="w-full border border-gray-300 py-2 rounded-xl mt-2 btn-press">বাতিল</button>
+                    </div>
+                </div>
+            `);
+        };
+
+        window.showVolunteerForm = () => {
+            showModal(`
+                <div class="fixed inset-0 modal-overlay flex items-center justify-center z-50 p-4" onclick="if(event.target===this) window.closeModal()">
+                    <div class="bg-white rounded-2xl max-w-md w-full p-5 max-h-[90vh] overflow-y-auto">
+                        <h2 class="text-2xl font-bold text-emerald-600 mb-4">🤝 ভলান্টিয়ার নিবন্ধন</h2>
+                        <input type="text" id="volName" placeholder="পূর্ণ নাম *" class="w-full border rounded-xl p-3 mb-2">
+                        <input type="text" id="volArea" placeholder="আপনার এলাকা *" class="w-full border rounded-xl p-3 mb-2">
+                        <input type="tel" id="volPhone" placeholder="মোবাইল নাম্বার (ঐচ্ছিক)" class="w-full border rounded-xl p-3 mb-2">
+                        <textarea id="volSkills" placeholder="আপনার দক্ষতা (ঐচ্ছিক)" class="w-full border rounded-xl p-3 mb-3" rows="2"></textarea>
+                        <button onclick="window.submitVolunteer()" class="w-full bg-emerald-600 text-white py-3 rounded-xl font-bold btn-press">নিবন্ধন করুন</button>
+                        <button onclick="window.closeModal()" class="w-full border border-gray-300 py-2 rounded-xl mt-2 btn-press">বাতিল</button>
+                    </div>
+                </div>
+            `);
+        };
+
+        window.showLoginModal = () => {
+            showModal(`
+                <div class="fixed inset-0 modal-overlay flex items-center justify-center z-50 p-4" onclick="if(event.target===this) window.closeModal()">
+                    <div class="bg-white rounded-2xl max-w-md w-full p-5">
+                        <h2 class="text-2xl font-bold text-blue-600 mb-4">🔐 অ্যাকাউন্ট লগইন</h2>
+                        <input type="email" id="loginEmail" placeholder="ইমেইল" class="w-full border rounded-xl p-3 mb-2">
+                        <input type="password" id="loginPass" placeholder="পাসওয়ার্ড (৬+ অক্ষর)" class="w-full border rounded-xl p-3 mb-3">
+                        <button onclick="window.doLogin()" class="w-full bg-blue-600 text-white py-3 rounded-xl font-bold btn-press">লগইন করুন</button>
+                        <button onclick="window.doRegister()" class="w-full border border-blue-600 text-blue-600 py-2 rounded-xl mt-2 btn-press">নতুন অ্যাকাউন্ট তৈরি করুন</button>
+                        <button onclick="window.closeModal()" class="w-full border border-gray-300 py-2 rounded-xl mt-2 btn-press">বাতিল</button>
+                    </div>
+                </div>
+            `);
+        };
+
+        window.doLogin = async () => {
+            const email = document.getElementById('loginEmail')?.value.trim();
+            const password = document.getElementById('loginPass')?.value;
+            
+            if (!email || !password) {
+                showToast("ইমেইল ও পাসওয়ার্ড দিন", "error");
+                return;
+            }
+            
+            try {
+                await signInWithEmailAndPassword(auth, email, password);
+                showToast("লগইন সফল! 👋");
+                closeModal();
+                await loadData();
+                renderApp();
+            } catch (error) {
+                console.error("Login error:", error);
+                showToast("ভুল ইমেইল বা পাসওয়ার্ড", "error");
+            }
+        };
+
+        window.doRegister = async () => {
+            const email = document.getElementById('loginEmail')?.value.trim();
+            const password = document.getElementById('loginPass')?.value;
+            
+            if (!email || !password) {
+                showToast("ইমেইল ও পাসওয়ার্ড দিন", "error");
+                return;
+            }
+            if (password.length < 6) {
+                showToast("পাসওয়ার্ড কমপক্ষে ৬ অক্ষর হতে হবে", "error");
+                return;
+            }
+            
+            try {
+                await createUserWithEmailAndPassword(auth, email, password);
+                showToast("অ্যাকাউন্ট তৈরি হয়েছে! এখন লগইন করুন", "success");
+            } catch (error) {
+                console.error("Register error:", error);
+                if (error.code === 'auth/email-already-in-use') {
+                    showToast("এই ইমেইল already ব্যবহার হয়েছে", "error");
+                } else {
+                    showToast("রেজিস্ট্রেশনে সমস্যা হয়েছে", "error");
+                }
+            }
+        };
+
+        window.logout = async () => {
+            try {
+                await signOut(auth);
+                showToast("লগআউট হয়েছে");
+                await loadData();
+                renderApp();
+            } catch (error) {
+                console.error("Logout error:", error);
+                showToast("লগআউট করতে সমস্যা হয়েছে", "error");
+            }
+        };
+
+        const renderApp = () => {
+            const root = document.getElementById('appRoot');
+            const isLoggedIn = !!currentUser;
+            
+            root.innerHTML = `
+                <div class="min-h-screen pb-24">
+                    <div class="bg-gradient-to-r from-red-600 to-emerald-600 text-white p-5 rounded-b-3xl shadow-lg">
+                        <div class="flex justify-between items-center">
+                            <div>
+                                <h1 class="text-2xl font-bold tracking-tight">CFH ফাউন্ডেশন</h1>
+                                <p class="text-sm opacity-90">মানবতার সেবায়</p>
+                            </div>
+                            <div>
+                                ${isLoggedIn ? `
+                                    <div class="flex items-center gap-2">
+                                        <span class="bg-white/20 px-3 py-1 rounded-full text-xs">${sanitizeText(currentUser.email?.split('@')[0] || 'ইউজার')}</span>
+                                        <button onclick="window.logout()" class="bg-white/20 hover:bg-white/30 p-2 rounded-full transition btn-press">🚪</button>
+                                    </div>
+                                ` : `
+                                    <button onclick="window.showLoginModal()" class="bg-white/20 hover:bg-white/30 p-2 rounded-full transition btn-press">👤 লগইন</button>
+                                `}
+                            </div>
+                        </div>
+                        <p class="text-xs mt-2 opacity-80">📅 ${new Date().toLocaleDateString('bn-BD')}</p>
+                    </div>
+                    
+                    <div class="p-4">
+                        <div class="bg-white rounded-2xl shadow-lg p-4 border border-gray-100">
+                            <h2 class="font-bold text-lg text-gray-800">🩸 রক্তদাতা অনুসন্ধান</h2>
+                            <div class="flex gap-2 mt-2">
+                                <input type="text" id="searchInput" placeholder="নাম, এলাকা বা ব্লাড গ্রুপ..." class="flex-1 border rounded-xl p-3 focus:ring-2 focus:ring-red-400">
+                                <button onclick="window.searchDonors()" class="bg-red-600 hover:bg-red-700 text-white px-5 rounded-xl font-semibold transition btn-press">খুঁজুন</button>
+                            </div>
+                            <div id="searchResults" class="mt-3"></div>
+                            
+                            <div class="flex gap-2 mt-4">
+                                <button onclick="window.showDonorForm()" class="flex-1 border-2 border-red-600 text-red-600 hover:bg-red-50 py-2 rounded-xl font-semibold transition btn-press">+ রক্তদাতা নিবন্ধন</button>
+                                <button onclick="window.showVolunteerForm()" class="flex-1 bg-emerald-600 hover:bg-emerald-700 text-white py-2 rounded-xl font-semibold transition btn-press">🤝 ভলান্টিয়ার হোন</button>
+                            </div>
+                        </div>
+                    </div>
+                    
+                    <div class="grid grid-cols-2 gap-3 px-4 mb-4">
+                        <div class="bg-white rounded-xl p-4 text-center shadow-md">
+                            <div class="text-3xl font-bold text-red-600">${donorsList.length}</div>
+                            <div class="text-sm text-gray-500">রক্তদাতা</div>
+                        </div>
+                        <div class="bg-white rounded-xl p-4 text-center shadow-md">
+                            <div class="text-3xl font-bold text-emerald-600">${volunteersList.length}</div>
+                            <div class="text-sm text-gray-500">ভলান্টিয়ার</div>
+                        </div>
+                    </div>
+                    
+                    <div class="px-4 pb-4">
+                        <div class="bg-gradient-to-r from-red-50 to-emerald-50 rounded-xl p-4 text-center">
+                            <p class="text-gray-700 font-medium">🇧🇩 রক্তদান করুন, জীবন বাঁচান</p>
+                            <p class="text-xs text-gray-500 mt-1">CFH ফাউন্ডেশন - একসাথে সবার জন্য</p>
+                        </div>
+                    </div>
+                    
+                    <div class="fixed bottom-0 left-0 right-0 bg-white border-t flex justify-around py-3 max-w-md mx-auto rounded-t-2xl shadow-lg z-30">
+                        <button onclick="window.showDonorForm()" class="flex flex-col items-center text-red-600 btn-press"><span class="text-xl">🩸</span><span class="text-[10px]">দাতা</span></button>
+                        <button onclick="window.showVolunteerForm()" class="flex flex-col items-center text-emerald-600 btn-press"><span class="text-xl">🤝</span><span class="text-[10px]">ভলান্টিয়ার</span></button>
+                        <button onclick="window.location.reload()" class="flex flex-col items-center text-gray-500 btn-press"><span class="text-xl">🏠</span><span class="text-[10px]">হোম</span></button>
+                        ${!isLoggedIn ? `<button onclick="window.showLoginModal()" class="flex flex-col items-center text-blue-600 btn-press"><span class="text-xl">👤</span><span class="text-[10px]">লগইন</span></button>` : ''}
+                    </div>
+                </div>
+            `;
+        };
+
+        onAuthStateChanged(auth, async (user) => {
+            currentUser = user;
+            await loadData();
+            renderApp();
+        });
+
+        const initializeApp = async () => {
+            await loadData();
+            renderApp();
+        };
+
+        initializeApp();
+
+        window.closeModal = closeModal;
+    </script>
+</body>
+</html>
+```
